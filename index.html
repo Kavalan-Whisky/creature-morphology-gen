@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生物形態生成 Creature Morphology Generator</title>
+<style>
+:root{--bg:#0c1410;--panel:#16241b;--panel2:#101c14;--ink:#eaf6ec;--mut:#9db8a4;--acc:#a3e635;--acc2:#fbbf24;--line:#2b4433;--bad:#ff9a8a}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:radial-gradient(1100px 560px at 80% -10%,#1e3a28,var(--bg));color:var(--ink)}
+header{padding:20px 16px 6px;max-width:1180px;margin:auto}
+h1{margin:0;font-size:clamp(22px,4.5vw,34px)}
+h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.14em;text-transform:uppercase;margin-top:4px}
+.sub{color:var(--mut);line-height:1.65;max-width:880px}
+main{max-width:1180px;margin:auto;padding:12px 16px 28px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:960px){main{grid-template-columns:320px 1fr}}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:2px 0 10px;font-size:16px;color:var(--acc2)}
+label{display:block;font-size:13px;color:var(--mut);margin:9px 0 3px}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=number]{width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0a140d;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{flex:1;min-width:80px;padding:9px 10px;border-radius:9px;border:1px solid var(--line);background:#1e3524;color:var(--ink);cursor:pointer;font-size:14px}
+button:hover{background:#2a4a31}button.on{background:var(--acc);color:#16260a;border-color:var(--acc);font-weight:700}
+canvas#stage{width:100%;height:auto;display:block;border-radius:10px;background:linear-gradient(180deg,#18301f,#0d1a10 75%)}
+canvas#chart{width:100%;height:auto;display:block;border-radius:10px;background:#0a140d}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin-top:12px}
+.stat{background:#0a140d;border:1px solid var(--line);border-radius:10px;padding:9px}
+.stat .v{font-size:18px;font-weight:700;color:var(--acc)}
+.stat .k{font-size:12px;color:var(--mut)}
+.note{font-size:12.5px;color:var(--mut);line-height:1.7}
+.genes{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--mut);word-break:break-all;line-height:1.7}
+footer{max-width:1180px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:12.5px;line-height:1.7}
+</style>
+</head>
+<body>
+<header>
+<h1>🦎 生物形態生成<span class="en">Creature Morphology Generator</span></h1>
+<p class="sub">基因組編碼軀幹比例、對稱肢體對數與長度、頸與尾；骨架即時組裝並以步態相位動畫。族群在不同環境選擇壓力下以錦標賽選擇、交配與突變演化，適應度由速度、穩定、能量成本與取食高度等<strong>示意／教學模型</strong>權重合成——虛構生物，非真實物種。</p>
+</header>
+<main>
+<section class="card" aria-label="演化控制">
+<h2>環境選擇壓力</h2>
+<div class="row" id="envs">
+<button type="button" data-env="plain" class="on">🌾 平原奔跑</button>
+<button type="button" data-env="forest">🌲 森林攀爬</button>
+<button type="button" data-env="wetland">💧 濕地涉水</button>
+<button type="button" data-env="desert">🏜️ 沙漠耐力</button>
+</div>
+<label>隨機種子 Seed</label>
+<div class="row"><input type="number" id="seed" value="11" style="flex:2"><button id="reset" type="button">重置族群</button></div>
+<label>族群大小<b id="v-pop"></b></label>
+<input type="range" id="pop" min="16" max="96" step="8" value="48">
+<label>突變率<b id="v-mut"></b></label>
+<input type="range" id="mut" min="0" max="0.5" step="0.01" value="0.12">
+<label>步態速度<b id="v-gait"></b></label>
+<input type="range" id="gait" min="0" max="3" step="0.1" value="1">
+<div class="row" style="margin-top:12px">
+<button id="evo1" type="button" class="on">演化 1 代</button>
+<button id="evo10" type="button">演化 10 代</button>
+<button id="play" type="button">⏸ 暫停動畫</button>
+</div>
+<div class="row" style="margin-top:8px" id="views">
+<button type="button" data-view="side" class="on">側視圖</button>
+<button type="button" data-view="top">俯視圖（看對稱）</button>
+</div>
+<h2 style="margin-top:18px">手動調整最佳個體基因</h2>
+<div id="gene-sliders"></div>
+<p class="note">拖動基因滑桿會直接改寫目前最佳個體的基因並重新組裝骨架（不影響族群演化紀錄）。</p>
+</section>
+<section class="card" aria-label="生物預覽">
+<canvas id="stage" width="880" height="520"></canvas>
+<div class="stats" id="stats"></div>
+<h2 style="margin-top:16px">適應度歷史（最佳／平均）</h2>
+<canvas id="chart" width="880" height="180"></canvas>
+<h2 style="margin-top:16px">最佳個體基因組</h2>
+<div class="genes" id="genome"></div>
+</section>
+</main>
+<footer>
+<p><strong>模型說明（示意／教學模型）：</strong>基因值域 [0,1]，解碼為軀幹長／粗、脊椎節數、頸長、頭大小、肢體對數（1–6 對，左右鏡像對稱）、肢長與節數、肢體張開角、尾長等表型；骨架以正向運動學（FK）組裝，步態為對角肢交替的正弦相位。適應度為速度（步幅×步頻）、穩定（支撐寬度／重心高）、能量成本（質量與肢長）與取食高度的加權合成，權重依環境而定；演化採錦標賽選擇（k=3）、菁英保留 2 名、均勻交配與高斯突變。所有數值僅供教學理解演化搜尋概念。</p>
+<p><strong>免責聲明：</strong>本頁為非營利教育用途之互動示範，生成生物與適應度皆為虛構示意，不代表真實生物學、遺傳學或生態結論，亦不構成任何專業建議。</p>
+</footer>
+<script>
+'use strict';
+function mulberry32(seed){let a=(seed>>>0)||1;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+/* ---------------- genome ---------------- */
+const GENES=[
+ {key:'trunkLen',name:'軀幹長度',min:1.2,max:3.4},
+ {key:'trunkRad',name:'軀幹粗細',min:0.16,max:0.5},
+ {key:'spineSegs',name:'脊椎節數',min:3,max:9,int:true},
+ {key:'neckLen',name:'頸長',min:0.1,max:1.4},
+ {key:'headSize',name:'頭大小',min:0.14,max:0.45},
+ {key:'limbPairs',name:'肢體對數',min:1,max:6,int:true},
+ {key:'limbLen',name:'肢體長度',min:0.4,max:2.0},
+ {key:'limbSegs',name:'肢節數',min:2,max:4,int:true},
+ {key:'limbSpread',name:'肢體張開',min:0.15,max:1.0},
+ {key:'tailLen',name:'尾長',min:0,max:2.2},
+ {key:'strideFreq',name:'步頻傾向',min:0.4,max:2.2},
+ {key:'muscle',name:'肌肉量',min:0.2,max:1.0}
+];
+const GENOME_LEN=GENES.length;
+function randomGenome(rng){const g=[];for(let i=0;i<GENOME_LEN;i++)g.push(rng());return g;}
+function decode(genome){
+  const ph={};
+  GENES.forEach((gene,i)=>{
+    const t=clamp(genome[i]==null?0.5:genome[i],0,1);
+    let v=lerp(gene.min,gene.max,t);
+    if(gene.int)v=Math.round(v);
+    ph[gene.key]=v;
+  });
+  return ph;
+}
+function crossover(a,b,rng){ // uniform crossover
+  return a.map((v,i)=>rng()<0.5?v:b[i]);
+}
+function mutate(genome,rng,rate,sigma){
+  const s=sigma==null?0.16:sigma;
+  return genome.map(v=>{
+    if(rng()>=rate)return v;
+    // Box-Muller gaussian step, clamped to [0,1]
+    const u=Math.max(1e-9,rng()),g=Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*rng());
+    return clamp(v+g*s,0,1);
+  });
+}
+
+/* ---------------- skeleton assembly (FK, symmetric limbs) ----------------
+   Coordinates: x forward, y up, z left. phase=null -> rest pose (exact mirror
+   symmetry about z=0). Otherwise gait phase in radians; diagonal limb pairs
+   alternate. Returns {joints:[{x,y,z,kind}], bones:[{a,b,r,kind}], pheno}. */
+function buildSkeleton(pheno,phase){
+  const joints=[],bones=[];
+  const addJ=(x,y,z,kind)=>{joints.push({x:x,y:y,z:z,kind:kind});return joints.length-1;};
+  const addB=(a,b,r,kind)=>bones.push({a:a,b:b,r:r,kind:kind});
+  const legReach=pheno.limbLen*0.92;
+  const hipY=Math.max(0.35,legReach*Math.cos(pheno.limbSpread*0.55));
+  const segs=pheno.spineSegs, spine=[];
+  const und=phase==null?0:0.05*Math.sin(phase);
+  for(let i=0;i<=segs;i++){
+    const t=i/segs; // 0 tail end -> 1 shoulder end
+    const x=(t-0.5)*pheno.trunkLen;
+    const arch=Math.sin(t*Math.PI)*0.08*pheno.trunkLen;
+    const sway=phase==null?0:0.06*Math.sin(phase+t*2.2)*pheno.trunkLen*0.3;
+    spine.push(addJ(x,hipY+arch+und*t,sway,'spine'));
+    if(i>0)addB(spine[i-1],spine[i],pheno.trunkRad*(0.75+0.35*Math.sin(t*Math.PI)),'trunk');
+  }
+  // neck + head from front spine joint
+  const front=joints[spine[segs]];
+  const neckBase=spine[segs];
+  const neckMid=addJ(front.x+pheno.neckLen*0.55,front.y+pheno.neckLen*0.62,front.z,'neck');
+  addB(neckBase,neckMid,pheno.trunkRad*0.55,'neck');
+  const head=addJ(front.x+pheno.neckLen*0.55+pheno.headSize*1.1,
+    front.y+pheno.neckLen*0.62+pheno.headSize*0.35,front.z,'head');
+  addB(neckMid,head,pheno.headSize*0.8,'head');
+  // tail: tapering chain behind rear spine joint
+  let prev=spine[0];const rear=joints[spine[0]];
+  const tailSegs=4;
+  for(let i=1;i<=tailSegs;i++){
+    const t=i/tailSegs;
+    const wag=phase==null?0:0.12*Math.sin(phase-t*2.6)*t;
+    const j=addJ(rear.x-pheno.tailLen*t,rear.y-pheno.tailLen*0.28*t+0.1*Math.sin(t*Math.PI),rear.z+wag,'tail');
+    addB(prev,j,pheno.trunkRad*0.6*(1-t*0.75),'tail');prev=j;
+  }
+  // symmetric limb pairs attached along the trunk
+  for(let p=0;p<pheno.limbPairs;p++){
+    const t=pheno.limbPairs===1?0.5:0.12+0.76*(p/(pheno.limbPairs-1)); // rear..front
+    const attachIdx=spine[Math.round(t*segs)];
+    const attach=joints[attachIdx];
+    for(const side of[1,-1]){ // +1 left (z+), -1 right (z-) : exact mirror in rest pose
+      const pairPhase=phase==null?null:phase+p*Math.PI+(side>0?0:Math.PI); // diagonal alternation
+      const swing=pairPhase==null?0:0.5*Math.sin(pairPhase);
+      const lift=pairPhase==null?0:Math.max(0,Math.cos(pairPhase))*0.35;
+      let px=attach.x,py=attach.y,pz=attach.z+side*pheno.trunkRad*0.8,prevJ=attachIdx;
+      const segLen=pheno.limbLen/pheno.limbSegs;
+      for(let s2=0;s2<pheno.limbSegs;s2++){
+        const frac=(s2+1)/pheno.limbSegs;
+        // FK: upper segment angles outward, lower segments come back under body
+        const outAngle=pheno.limbSpread*(1-frac*0.75);
+        const dx=swing*segLen*(0.4+frac*0.6);
+        const dy=-segLen*Math.cos(outAngle)*(1-lift*frac*0.8);
+        const dz=side*segLen*Math.sin(outAngle);
+        px+=dx;py+=dy;pz+=dz;
+        if(s2===pheno.limbSegs-1&&phase==null)py=Math.max(0.02,py); // feet near ground at rest
+        const j=addJ(px,py,pz,s2===pheno.limbSegs-1?'foot':'limb');
+        addB(prevJ,j,pheno.trunkRad*(0.42-0.2*frac)*(0.6+pheno.muscle*0.7),'limb');
+        prevJ=j;
+      }
+    }
+  }
+  return{joints:joints,bones:bones,pheno:pheno,hipY:hipY};
+}
+
+/* ---------------- traits & fitness (示意) ---------------- */
+function computeTraits(pheno){
+  const trunkVol=Math.PI*pheno.trunkRad*pheno.trunkRad*pheno.trunkLen;
+  const limbVol=pheno.limbPairs*2*Math.PI*Math.pow(pheno.trunkRad*0.32,2)*pheno.limbLen*(0.6+pheno.muscle);
+  const mass=(trunkVol+limbVol)*55+pheno.headSize*8;               // kg, 示意
+  const stride=2*pheno.limbLen*Math.sin(0.55);                     // m per stride
+  const speed=stride*pheno.strideFreq*(0.7+pheno.muscle*0.5)/Math.pow(mass/40,0.18);
+  const hipY=Math.max(0.35,pheno.limbLen*0.92*Math.cos(pheno.limbSpread*0.55));
+  const support=pheno.trunkRad+pheno.limbLen*Math.sin(pheno.limbSpread);
+  const stability=clamp(support/Math.max(0.2,hipY)*Math.sqrt(pheno.limbPairs)/1.6,0,2);
+  const cost=mass*(0.6+pheno.strideFreq*0.5)+pheno.limbPairs*pheno.limbLen*6; // energy, 示意
+  const reach=hipY+pheno.neckLen*0.62+pheno.headSize;
+  const wading=clamp(pheno.limbLen/1.6,0,1.4)*clamp(1.2-pheno.trunkRad*1.4,0.2,1.2);
+  const climbing=clamp(pheno.limbPairs/4,0,1.5)*clamp(pheno.limbSpread,0,1.2)*clamp(2.2-pheno.trunkLen/2,0.3,1.6);
+  return{mass:mass,stride:stride,speed:speed,stability:stability,cost:cost,reach:reach,
+    wading:wading,climbing:climbing,hipY:hipY};
+}
+const ENVS={
+  plain:{name:'平原奔跑',w:{speed:2.2,stability:0.7,reach:0.2,wading:0,climbing:0,cost:0.010}},
+  forest:{name:'森林攀爬',w:{speed:0.5,stability:1.2,reach:1.0,wading:0,climbing:2.0,cost:0.008}},
+  wetland:{name:'濕地涉水',w:{speed:0.6,stability:1.4,reach:0.8,wading:2.2,climbing:0,cost:0.008}},
+  desert:{name:'沙漠耐力',w:{speed:1.1,stability:0.8,reach:0.3,wading:0,climbing:0,cost:0.026}}
+};
+function fitness(genome,envKey){
+  const env=ENVS[envKey]||ENVS.plain;
+  const t=computeTraits(decode(genome));
+  const w=env.w;
+  return w.speed*t.speed+w.stability*t.stability+w.reach*t.reach+w.wading*t.wading+w.climbing*t.climbing-w.cost*t.cost;
+}
+
+/* ---------------- evolution ---------------- */
+function createPopulation(seed,size,envKey){
+  const rng=mulberry32(seed);
+  const pop=[];
+  for(let i=0;i<size;i++){const g=randomGenome(rng);pop.push({genome:g,fitness:fitness(g,envKey)});}
+  return pop;
+}
+function evolveGeneration(pop,envKey,rng,mutationRate){
+  const rate=mutationRate==null?0.12:mutationRate;
+  const sorted=pop.slice().sort((a,b)=>b.fitness-a.fitness);
+  const next=sorted.slice(0,2).map(ind=>({genome:ind.genome.slice(),fitness:ind.fitness})); // elitism
+  const tournament=()=>{
+    let best=null;
+    for(let k=0;k<3;k++){const c=pop[Math.floor(rng()*pop.length)];
+      if(!best||c.fitness>best.fitness)best=c;}
+    return best;
+  };
+  while(next.length<pop.length){
+    const child=mutate(crossover(tournament().genome,tournament().genome,rng),rng,rate);
+    next.push({genome:child,fitness:fitness(child,envKey)});
+  }
+  return next;
+}
+function runEvolution(opts){
+  opts=opts||{};
+  const envKey=opts.env||'plain',size=opts.size||48,gens=opts.generations||20;
+  const rng=mulberry32((opts.seed==null?11:opts.seed)*7919+13);
+  let pop=createPopulation(opts.seed==null?11:opts.seed,size,envKey);
+  const history=[];
+  const record=()=>{const fs=pop.map(i=>i.fitness);
+    history.push({best:Math.max.apply(null,fs),mean:fs.reduce((a,b)=>a+b,0)/fs.length});};
+  record();
+  for(let g=0;g<gens;g++){pop=evolveGeneration(pop,envKey,rng,opts.mutationRate);record();}
+  const best=pop.slice().sort((a,b)=>b.fitness-a.fitness)[0];
+  return{population:pop,best:best,history:history};
+}
+
+/* ---------------- UI ---------------- */
+const $=id=>document.getElementById(id);
+let envKey='plain',pop=[],history=[],generation=0,rng=mulberry32(1),best=null,view='side';
+let playing=true,phase=0,lastTs=null,manualGenome=null;
+const MANUAL=[0,1,3,5,6,8,9]; // gene indices exposed as sliders
+function currentGenome(){return manualGenome||(best?best.genome:randomGenome(mulberry32(1)));}
+function refreshBest(){
+  best=pop.slice().sort((a,b)=>b.fitness-a.fitness)[0]||null;
+  manualGenome=null;syncGeneSliders();renderPanels();
+}
+function resetPop(){
+  const seed=parseInt($('seed').value,10)||0;
+  rng=mulberry32(seed*7919+13);
+  pop=createPopulation(seed,+$('pop').value,envKey);
+  generation=0;history=[];
+  const fs=pop.map(i=>i.fitness);
+  history.push({best:Math.max.apply(null,fs),mean:fs.reduce((a,b)=>a+b,0)/fs.length});
+  refreshBest();drawChart();
+}
+function evolve(n){
+  for(let i=0;i<n;i++){
+    pop=evolveGeneration(pop,envKey,rng,+$('mut').value);
+    generation++;
+    const fs=pop.map(x=>x.fitness);
+    history.push({best:Math.max.apply(null,fs),mean:fs.reduce((a,b)=>a+b,0)/fs.length});
+  }
+  refreshBest();drawChart();
+}
+function syncGeneSliders(){
+  const g=currentGenome();
+  MANUAL.forEach(i=>{const el=$('gene-'+i);if(el){el.value=g[i];
+    const lab=$('genev-'+i);if(lab)lab.textContent=decode(g)[GENES[i].key].toFixed(GENES[i].int?0:2);}});
+}
+function renderPanels(){
+  const g=currentGenome(),ph=decode(g),t=computeTraits(ph);
+  $('stats').innerHTML=
+    [['世代',generation],['最佳適應度',fitness(g,envKey).toFixed(2)],['環境',ENVS[envKey].name],
+     ['肢體',ph.limbPairs+' 對'],['質量（示意）',t.mass.toFixed(1)+' kg'],['速度（示意）',t.speed.toFixed(2)+' m/s'],
+     ['穩定度',t.stability.toFixed(2)],['取食高度',t.reach.toFixed(2)+' m']]
+    .map(a=>'<div class="stat"><div class="v">'+a[1]+'</div><div class="k">'+a[0]+'</div></div>').join('');
+  $('genome').textContent=GENES.map((gene,i)=>gene.key+'='+g[i].toFixed(3)).join('  ');
+}
+function drawCreature(){
+  const cv=$('stage');if(!cv)return;
+  const ctx=cv.getContext?cv.getContext('2d'):null;if(!ctx)return;
+  const W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#122416';
+  try{const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#18301f');grad.addColorStop(0.75,'#122416');grad.addColorStop(1,'#0d1a10');ctx.fillStyle=grad;}catch(e){}
+  ctx.fillRect(0,0,W,H);
+  const ph=decode(currentGenome());
+  const skel=buildSkeleton(ph,playing||phase?phase:null);
+  const groundY=H*0.82;
+  const spanX=ph.trunkLen+ph.tailLen+ph.neckLen+1.6;
+  const scale=Math.min((W-90)/spanX,(H*0.66)/Math.max(1.2,skel.hipY+ph.neckLen+0.8));
+  const cx=W/2,cy=view==='side'?groundY:H/2;
+  const P=j=>view==='side'?[cx+j.x*scale,groundY-j.y*scale]:[cx+j.x*scale,cy+j.z*scale];
+  if(view==='side'){
+    ctx.strokeStyle='rgba(163,230,53,.35)';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(0,groundY);ctx.lineTo(W,groundY);ctx.stroke();
+    ctx.fillStyle='rgba(234,246,236,.55)';ctx.font='12px system-ui';ctx.fillText('地面（示意）',10,groundY+18);
+  }else{
+    ctx.strokeStyle='rgba(163,230,53,.3)';ctx.setLineDash([6,6]);
+    ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(W,cy);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='rgba(234,246,236,.55)';ctx.font='12px system-ui';ctx.fillText('身體中線 z=0（左右鏡像對稱）',10,24);
+  }
+  const order={tail:0,limb:1,trunk:2,neck:3,head:4};
+  const bones=skel.bones.slice().sort((a,b)=>(order[a.kind]||0)-(order[b.kind]||0));
+  ctx.lineCap='round';
+  for(const b of bones){
+    const a=P(skel.joints[b.a]),c=P(skel.joints[b.b]);
+    ctx.strokeStyle=b.kind==='limb'?'#7c9a52':b.kind==='tail'?'#8fae5f':'#a3c96b';
+    ctx.lineWidth=Math.max(2,b.r*2*scale*(view==='top'?0.8:1));
+    ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(c[0],c[1]);ctx.stroke();
+  }
+  for(const j of skel.joints){
+    const p=P(j);
+    ctx.fillStyle=j.kind==='foot'?'#fbbf24':'rgba(234,246,236,.85)';
+    ctx.beginPath();ctx.arc(p[0],p[1],j.kind==='head'?ph.headSize*scale:3.2,0,Math.PI*2);ctx.fill();
+  }
+  const headJ=skel.joints.find(j=>j.kind==='head');
+  if(headJ&&view==='side'){const p=P(headJ);
+    ctx.fillStyle='#12240f';ctx.beginPath();ctx.arc(p[0]+ph.headSize*scale*0.35,p[1]-ph.headSize*scale*0.25,3.4,0,Math.PI*2);ctx.fill();}
+}
+function drawChart(){
+  const cv=$('chart');if(!cv)return;
+  const ctx=cv.getContext?cv.getContext('2d'):null;if(!ctx)return;
+  const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#0a140d';ctx.fillRect(0,0,W,H);
+  if(history.length<2){ctx.fillStyle='#9db8a4';ctx.font='13px system-ui';
+    ctx.fillText('按「演化」後顯示適應度曲線',14,28);return;}
+  const vals=history.flatMap(h=>[h.best,h.mean]);
+  let lo=Math.min.apply(null,vals),hi=Math.max.apply(null,vals);
+  if(hi-lo<1e-9){hi+=1;lo-=1;}
+  const X=i=>36+i/(history.length-1)*(W-52),Y=v=>H-24-(v-lo)/(hi-lo)*(H-48);
+  ctx.strokeStyle='rgba(157,184,164,.4)';ctx.strokeRect(36,12,W-52,H-36);
+  const line=(key,color)=>{ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+    history.forEach((h,i)=>i?ctx.lineTo(X(i),Y(h[key])):ctx.moveTo(X(i),Y(h[key])));ctx.stroke();};
+  line('mean','#7fb069');line('best','#fbbf24');
+  ctx.font='12px system-ui';ctx.fillStyle='#fbbf24';ctx.fillText('最佳 '+hi.toFixed(2),42,26);
+  ctx.fillStyle='#7fb069';ctx.fillText('平均',42,44);
+  ctx.fillStyle='#9db8a4';ctx.fillText('第 '+generation+' 代',W-90,H-6);
+}
+function tick(ts){
+  if(lastTs!=null&&playing)phase+=(ts-lastTs)/1000*2.4*(+$('gait').value||0);
+  lastTs=ts;drawCreature();
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(tick);
+}
+function syncLabels(){
+  $('v-pop').textContent=$('pop').value;$('v-mut').textContent=(+$('mut').value).toFixed(2);
+  $('v-gait').textContent=(+$('gait').value).toFixed(1)+'×';
+}
+function init(){
+  $('gene-sliders').innerHTML=MANUAL.map(i=>
+    '<label>'+GENES[i].name+'<b id="genev-'+i+'"></b></label>'+
+    '<input type="range" id="gene-'+i+'" min="0" max="1" step="0.01" value="0.5">').join('');
+  MANUAL.forEach(i=>$('gene-'+i).addEventListener('input',e=>{
+    if(!manualGenome)manualGenome=currentGenome().slice();
+    manualGenome[i]=+e.target.value;syncGeneSliders();renderPanels();
+  }));
+  $('envs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+    envKey=b.dataset.env;document.querySelectorAll('#envs button').forEach(x=>x.classList.toggle('on',x===b));
+    pop.forEach(ind=>ind.fitness=fitness(ind.genome,envKey));refreshBest();});
+  $('views').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+    view=b.dataset.view;document.querySelectorAll('#views button').forEach(x=>x.classList.toggle('on',x===b));});
+  ['pop','mut','gait'].forEach(id=>$(id).addEventListener('input',syncLabels));
+  $('reset').addEventListener('click',resetPop);
+  $('evo1').addEventListener('click',()=>evolve(1));
+  $('evo10').addEventListener('click',()=>evolve(10));
+  $('play').addEventListener('click',e=>{playing=!playing;e.target.textContent=playing?'⏸ 暫停動畫':'▶ 播放動畫';});
+  syncLabels();resetPop();
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(tick);else drawCreature();
+}
+init(); // script sits at end of <body>: DOM is ready
+
+window.__app={mulberry32:mulberry32,GENES:GENES,GENOME_LEN:GENOME_LEN,randomGenome:randomGenome,
+  decode:decode,crossover:crossover,mutate:mutate,buildSkeleton:buildSkeleton,
+  computeTraits:computeTraits,ENVS:ENVS,fitness:fitness,createPopulation:createPopulation,
+  evolveGeneration:evolveGeneration,runEvolution:runEvolution,
+  getState:()=>({envKey:envKey,generation:generation,history:history,best:best})};
+</script>
+</body>
+</html>
